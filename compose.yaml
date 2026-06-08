@@ -1,0 +1,85 @@
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: always
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-storage:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--web.enable-remote-write-receiver'
+    networks:
+      - centerhope-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SERVER_ROOT_URL=http://localhost:8080/goto
+      - GF_SERVER_SERVE_FROM_SUB_PATH=true
+      - GF_AUTH_PROXY_ENABLED=true
+    volumes:
+      - ./grafana/grafana.ini:/etc/grafana/grafana.ini
+      - grafana-storage:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning
+    networks:
+      - grafana-db-centerhope
+      - centerhope-network
+
+  k6:
+    image: grafana/k6:latest
+    container_name: k6-test
+    profiles:
+      - test
+    environment:
+      - BASE_URL=${K6_BASE_URL:-http://host.docker.internal:3030}
+      - EMAIL=${K6_EMAIL}
+      - PASSWORD=${K6_PASSWORD}
+      - K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write
+      - K6_PROMETHEUS_RW_TREND_AS_NATIVE_HISTOGRAM=true
+    volumes:
+      - ./tests/load:/scripts
+    command: run --out experimental-prometheus-rw /scripts/load-test.js
+    networks:
+      - centerhope-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - prometheus
+  k6-load-test:
+    image: grafana/k6:latest
+    container_name: k6-load-test
+    profiles:
+      - load-test
+    environment:
+      - BASE_URL=${K6_BASE_URL:-http://host.docker.internal:3030}
+      - EMAIL=${K6_EMAIL}
+      - PASSWORD=${K6_PASSWORD}
+      - K6_PROMETHEUS_RW_SERVER_URL=http://prometheus:9090/api/v1/write
+      - K6_PROMETHEUS_RW_TREND_AS_NATIVE_HISTOGRAM=true
+    volumes:
+      - ./centerhope-frontend/tests/load:/scripts
+    command: run --out experimental-prometheus-rw /scripts/spike-test.js
+    networks:
+      - centerhope-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - prometheus
+
+volumes:
+  grafana-storage:
+  prometheus-storage:
+networks:
+  grafana-db-centerhope:
+    external: true
+  centerhope-network:
